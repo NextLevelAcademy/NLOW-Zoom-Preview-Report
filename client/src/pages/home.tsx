@@ -369,8 +369,12 @@ function SessionDetailsCard({
             </div>
             <div>
               <label className="text-xs font-medium text-muted-foreground">
-                Attendance at Pitch
+                Attendance at Pitch (raw total)
               </label>
+              <p className="text-[10px] text-muted-foreground mb-0.5">
+                Everyone who stayed, old students included — they're
+                subtracted automatically.
+              </p>
               <input
                 type="number"
                 min={0}
@@ -1310,6 +1314,8 @@ function ReportView({
 }) {
   const m = report.metrics;
   const session = report.sessionDetails;
+  const oldStudentCount = (report.nlow4OldStudents ?? []).length;
+  const oldStudentShowUpCount = (report.nlow4OldStudents ?? []).filter((r) => r.showUp).length;
   const [editingSession, setEditingSession] = useState(false);
 
   // Recomputes every derived metric/breakdown from whatever Opt-In / Show Up
@@ -1326,7 +1332,8 @@ function ReportView({
     const showUpMerge = next.showUpMerge ?? report.showUpMerge;
     const signUps = next.signUps ?? report.signUps;
     const sessionDetails = next.sessionDetails ?? report.sessionDetails;
-    const derived = deriveMetrics(sessionDetails, optIns, showUpMerge, signUps);
+    const oldStudentShowUpCount = (report.nlow4OldStudents ?? []).filter((r) => r.showUp).length;
+    const derived = deriveMetrics(sessionDetails, optIns, showUpMerge, signUps, oldStudentShowUpCount);
     onReportChange({
       ...report,
       sessionDetails,
@@ -1611,7 +1618,15 @@ function ReportView({
       )}
 
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        <StatCard value={m.optInCount} label="Opt In" />
+        <StatCard
+          value={m.optInCount}
+          label="Opt In"
+          subtext={
+            oldStudentCount > 0
+              ? `${oldStudentCount} old student(s) excluded`
+              : undefined
+          }
+        />
         <StatCard
           value={m.showUpCount}
           pct={`${m.showUpPct.toFixed(1)}%`}
@@ -1626,6 +1641,11 @@ function ReportView({
           value={m.attendanceAtPitch}
           pct={`${m.attendanceAtPitchPct.toFixed(1)}%`}
           label="Attendance at Pitch"
+          subtext={
+            oldStudentShowUpCount > 0
+              ? `${session.attendanceAtPitch ?? 0} raw − ${oldStudentShowUpCount} old student(s)`
+              : undefined
+          }
         />
         <div className="rounded-xl border p-5 flex flex-col gap-1 border-green-400 bg-green-50 dark:bg-green-950/20 md:col-span-2 lg:col-span-2">
           <p className="text-3xl font-bold tabular-nums text-green-600 dark:text-green-400">

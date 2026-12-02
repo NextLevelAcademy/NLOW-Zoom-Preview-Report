@@ -1,6 +1,7 @@
 import type {
   CountryBreakdown,
   CountryGroup,
+  OldStudentRow,
   OptInRow,
   PreviewMetrics,
   ReportData,
@@ -623,20 +624,6 @@ export async function generateReport(
     };
   });
 
-  // ===== Show up REG (one row per registrant) =====
-  const showUpReg: ShowUpRegRow[] = reg.map((r) => ({
-    firstName: r.first,
-    lastName: r.last,
-    fullName: `${r.first} ${r.last}`.trim() || r.email,
-    email: r.email,
-    countryCode: r.cc,
-    phoneNumber: r.local,
-    fullPhone: r.fullPhone,
-    country: r.country,
-    showedUp: partEmails.has(r.email),
-    signedUp: signUpEmails.has(r.email),
-  }));
-
   // ===== Opt-Ins (Keap rows) =====
   // Start with the Keap opt-ins, then append any Show Up attendees that
   // weren't matched to Keap by either email OR phone. Country for the
@@ -697,16 +684,93 @@ export async function generateReport(
     });
   }
 
+  // ===== Old Student cross-reference + exclusion (Tag 4 List / NLOW4) =====
+  // Anyone matched against the uploaded Tag 4 List already bought in a past
+  // session — they're not part of THIS session's funnel at all, so they're
+  // pulled out of Opt-In/Show Up/Sign Up entirely (and the registrant-level
+  // Show Up REG sheet below) rather than just flagged. They stay visible
+  // only in the NLOW4 Old Students sheet.
+  const nlow4PhoneSet = new Set(nlow4ExcludedPhones);
+  const nlow4EmailSet = new Set(nlow4ExcludedEmails);
+  const isOldStudent = (email: string, fullPhone: string): boolean => {
+    const e = (email || "").toLowerCase();
+    const p = (fullPhone || "").replace(/\D/g, "");
+    return (!!e && nlow4EmailSet.has(e)) || (!!p && nlow4PhoneSet.has(p));
+  };
+  const oldStudentMap = new Map<string, OldStudentRow>();
+  const markOldStudent = (
+    fullName: string,
+    email: string,
+    fullPhone: string,
+    country: CountryGroup,
+    which: "optIn" | "showUp" | "signUp"
+  ) => {
+    if (!isOldStudent(email, fullPhone)) return;
+    const key = (email || "").toLowerCase() || fullPhone.replace(/\D/g, "");
+    if (!key) return;
+    const existing = oldStudentMap.get(key);
+    if (existing) {
+      existing[which] = true;
+    } else {
+      oldStudentMap.set(key, {
+        fullName,
+        email,
+        fullPhone,
+        country,
+        optIn: which === "optIn",
+        showUp: which === "showUp",
+        signUp: which === "signUp",
+      });
+    }
+  };
+  for (const r of optInRows) markOldStudent(r.fullName, r.email, r.fullPhone, r.country, "optIn");
+  for (const r of showUpMerge) markOldStudent(r.fullName, r.email, r.fullPhone, r.country, "showUp");
+  for (const r of signUpRows) markOldStudent(r.fullName, r.email, r.fullPhone, r.country, "signUp");
+  const nlow4OldStudents = Array.from(oldStudentMap.values());
+  const oldStudentShowUpCount = nlow4OldStudents.filter((r) => r.showUp).length;
+
+  const oldStudentEmails = new Set(
+    nlow4OldStudents.map((r) => (r.email || "").toLowerCase()).filter(Boolean)
+  );
+  const oldStudentPhones = new Set(
+    nlow4OldStudents.map((r) => (r.fullPhone || "").replace(/\D/g, "")).filter(Boolean)
+  );
+  const isOldStudentRow = (r: { email: string; fullPhone: string }): boolean =>
+    (!!r.email && oldStudentEmails.has(r.email.toLowerCase())) ||
+    (!!r.fullPhone && oldStudentPhones.has(r.fullPhone.replace(/\D/g, "")));
+
+  const optInRowsFiltered = optInRows.filter((r) => !isOldStudentRow(r));
+  const showUpMergeFiltered = showUpMerge.filter((r) => !isOldStudentRow(r));
+  const signUpRowsFiltered = signUpRows.filter((r) => !isOldStudentRow(r));
+
+  // ===== Show up REG (one row per registrant, old students excluded) =====
+  const partEmailsFiltered = new Set(showUpMergeFiltered.map((r) => r.email));
+  const signUpEmailsFiltered = new Set(signUpRowsFiltered.map((s) => s.email));
+  const showUpReg: ShowUpRegRow[] = reg
+    .filter((r) => !isOldStudentRow(r))
+    .map((r) => ({
+      firstName: r.first,
+      lastName: r.last,
+      fullName: `${r.first} ${r.last}`.trim() || r.email,
+      email: r.email,
+      countryCode: r.cc,
+      phoneNumber: r.local,
+      fullPhone: r.fullPhone,
+      country: r.country,
+      showedUp: partEmailsFiltered.has(r.email),
+      signedUp: signUpEmailsFiltered.has(r.email),
+    }));
+
   // ===== Country breakdowns + metrics =====
   const { metrics, optInByCountry, showUpByCountry, signUpByCountry, showUpsNotInOptIn } =
-    deriveMetrics(session, optInRows, showUpMerge, signUpRows);
+    deriveMetrics(session, optInRowsFiltered, showUpMergeFiltered, signUpRowsFiltered, oldStudentShowUpCount);
 
   // ===== Student List =====
   const previewDate = formatSessionDateLong(session.sessionDate, 0);
   const expirationDate = formatSessionDateLong(session.sessionDate, 1);
   const mte = monthsToExpire(session.sessionDate);
   const fee = (session.programPrice || 0).toFixed(2);
-  const studentList: StudentListRow[] = signUpRows.map((s) => {
+  const studentList: StudentListRow[] = signUpRowsFiltered.map((s) => {
     const gateway =
       s.source === "BT" ? "Bank Transfer" : s.source === "PayPal" ? "paypal" : "stripe";
     const ccLabel: CountryGroup = s.country;
@@ -735,14 +799,15 @@ export async function generateReport(
     optInByCountry,
     showUpByCountry,
     signUpByCountry,
-    optIns: optInRows,
-    showUpMerge,
+    optIns: optInRowsFiltered,
+    showUpMerge: showUpMergeFiltered,
     showUpReg,
-    signUps: signUpRows,
+    signUps: signUpRowsFiltered,
     studentList,
     showUpsNotInOptIn,
     generatedAt: new Date().toISOString(),
     nlow4ExcludedPhones,
     nlow4ExcludedEmails,
+    nlow4OldStudents,
   };
 }
