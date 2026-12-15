@@ -22,6 +22,18 @@ function formatDDMMYY(s: string): string {
   return s.replace(/\D/g, "").padEnd(6, "").slice(0, 6);
 }
 
+// Best-effort split for the GHL import template, which wants First/Last
+// name in separate columns — our own data usually only has one combined
+// name string. Splits on the first space; a single-word name (e.g. just
+// "Madonna") keeps it all in First Name and leaves Last Name blank.
+function splitName(fullName: string): { first: string; last: string } {
+  const trimmed = (fullName || "").trim();
+  if (!trimmed) return { first: "", last: "" };
+  const spaceIdx = trimmed.indexOf(" ");
+  if (spaceIdx === -1) return { first: trimmed, last: "" };
+  return { first: trimmed.slice(0, spaceIdx), last: trimmed.slice(spaceIdx + 1).trim() };
+}
+
 export function downloadExcelReport(report: ReportData): void {
   const wb = XLSX.utils.book_new();
   const session = report.sessionDetails;
@@ -208,20 +220,20 @@ export function downloadExcelReport(report: ReportData): void {
   XLSX.utils.book_append_sheet(wb, signUpSheet, "Sign up");
 
   // ============ Sheet 6: Keap Working ============
-  // Tag rules (NLOW). The "not in opt-in" tag pair is deliberately
-  // unhyphenated (NLOW2,NLOWDDMMYY) — NLOW3/NLOW4 keep the hyphenated
-  // -DDMMYY suffix.
-  //   Show-up + in opt-in + NOT signed up         → NLOW3,NLOW3-DDMMYY
-  //   Show-up + in opt-in + signed up             → NLOW3,NLOW3-DDMMYY,NLOW4,NLOW4-DDMMYY
-  //   Show-up NOT in opt-in + NOT signed up       → NLOW3,NLOW3-DDMMYY,NLOW2,NLOWDDMMYY
-  //   Show-up NOT in opt-in + signed up           → NLOW3,NLOW3-DDMMYY,NLOW4,NLOW4-DDMMYY,NLOW2,NLOWDDMMYY
-  //   Sign-up only (no show-up) + in opt-in       → NLOW4,NLOW4-DDMMYY
-  //   Sign-up only (no show-up) + NOT in opt-in   → NLOW4,NLOW4-DDMMYY,NLOW2,NLOWDDMMYY
+  // Tag rules (NLOA — updated from the old NLOW prefix). The "not in opt-in"
+  // tag pair is deliberately unhyphenated (NLOA2,NLOADDMMYY) — NLOA3/NLOA4
+  // keep the hyphenated -DDMMYY suffix.
+  //   Show-up + in opt-in + NOT signed up         → NLOA3,NLOA3-DDMMYY
+  //   Show-up + in opt-in + signed up             → NLOA3,NLOA3-DDMMYY,NLOA4,NLOA4-DDMMYY
+  //   Show-up NOT in opt-in + NOT signed up       → NLOA3,NLOA3-DDMMYY,NLOA2,NLOADDMMYY
+  //   Show-up NOT in opt-in + signed up           → NLOA3,NLOA3-DDMMYY,NLOA4,NLOA4-DDMMYY,NLOA2,NLOADDMMYY
+  //   Sign-up only (no show-up) + in opt-in       → NLOA4,NLOA4-DDMMYY
+  //   Sign-up only (no show-up) + NOT in opt-in   → NLOA4,NLOA4-DDMMYY,NLOA2,NLOADDMMYY
   const ddmmyy = formatDDMMYY(session.sessionDate);
   const hasDate = ddmmyy.length === 6;
-  const g3 = hasDate ? `NLOW3,NLOW3-${ddmmyy}` : "NLOW3";
-  const g4 = hasDate ? `NLOW4,NLOW4-${ddmmyy}` : "NLOW4";
-  const g2 = hasDate ? `NLOW2,NLOW${ddmmyy}` : "NLOW2";
+  const g3 = hasDate ? `NLOA3,NLOA3-${ddmmyy}` : "NLOA3";
+  const g4 = hasDate ? `NLOA4,NLOA4-${ddmmyy}` : "NLOA4";
+  const g2 = hasDate ? `NLOA2,NLOA${ddmmyy}` : "NLOA2";
 
   const handledEmails = new Set<string>();
   type WorkingRow = { first: string; email: string; phone: string; tags: string };
@@ -293,7 +305,24 @@ export function downloadExcelReport(report: ReportData): void {
   ];
   XLSX.utils.book_append_sheet(wb, keapWorkingSheet, "Keap Working");
 
-  // ============ Sheet 7: NLOW4 Old Students ============
+  // ============ Sheet 7: GHL Import ============
+  // Same contacts and tags as the Keap Working sheet above, reshaped into
+  // GoHighLevel's import template (First Name, Last Name, Phone, Email,
+  // Tags, Contact Type).
+  const ghlData: any[][] = [
+    ["First Name", "Last Name", "Phone", "Email", "Tags", "Contact Type"],
+    ...workings.map((w) => {
+      const { first, last } = splitName(w.first);
+      return [first, last, w.phone, w.email, w.tags, "Lead"];
+    }),
+  ];
+  const ghlSheet = XLSX.utils.aoa_to_sheet(ghlData);
+  ghlSheet["!cols"] = [
+    { wch: 16 }, { wch: 16 }, { wch: 14 }, { wch: 32 }, { wch: 50 }, { wch: 12 },
+  ];
+  XLSX.utils.book_append_sheet(wb, ghlSheet, "GHL Import");
+
+  // ============ Sheet 8: NLOW4 Old Students ============
   // Everyone matched against the optional Tag 4 List (NLOW4) upload — i.e.
   // contacts who already bought in a past session. They're already pulled
   // out of Opt-In / Show-Up Merge / Sign-Up (report.nlow4OldStudents is
@@ -316,7 +345,7 @@ export function downloadExcelReport(report: ReportData): void {
   ];
   XLSX.utils.book_append_sheet(wb, nlow4Sheet, "NLOW4 Old Students");
 
-  // ============ Sheet 8: Student List ============
+  // ============ Sheet 9: Student List ============
   const studentHeader = [
     "Package Sold",
     "Name",
