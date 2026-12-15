@@ -127,7 +127,13 @@ interface KeapRow {
 function parseKeapRows(rows: Record<string, any>[]): KeapRow[] {
   return rows
     .map((r) => {
-      const first = getVal(r, ["First Name", "FirstName"]);
+      // GHL's "Export Contacts" splits First/Last Name into separate
+      // columns; the old Keap export put the whole name in First Name alone
+      // with no Last Name column. Combining them here keeps "first" holding
+      // the full name either way.
+      const firstRaw = getVal(r, ["First Name", "FirstName"]);
+      const lastRaw = getVal(r, ["Last Name", "LastName"]);
+      const first = `${firstRaw} ${lastRaw}`.trim();
       const phoneRaw = getVal(r, ["Phone 1", "Phone", "Mobile"]);
       const email = getVal(r, ["Email", "Email Address"]).toLowerCase();
       const { cc, local } = parseApostrophePhone(phoneRaw);
@@ -631,7 +637,7 @@ export async function generateReport(
   // "INVALID" / "NA" as long as the phone has a valid cc).
   const optInRows: OptInRow[] = keap.map((k) => ({
     firstName: k.first,
-    fullName: k.first, // matches reference report which uses just first name
+    fullName: k.first, // First Name + Last Name combined (see parseKeapRows)
     email: k.email,
     countryCode: k.cc,
     phoneNumber: k.local,
