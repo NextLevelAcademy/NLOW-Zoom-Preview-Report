@@ -308,12 +308,15 @@ export function downloadExcelReport(report: ReportData): void {
   // ============ Sheet 7: GHL Import ============
   // Same contacts and tags as the Keap Working sheet above, reshaped into
   // GoHighLevel's import template (First Name, Last Name, Phone, Email,
-  // Tags, Contact Type).
+  // Tags, Contact Type). Contact Type: registered/showed up only (tags 2/3)
+  // → Lead; bought (tag 4) → Customer. No data source yet for L3 Mentorship
+  // (VIP), so that tier isn't assignable from this report.
   const ghlData: any[][] = [
     ["First Name", "Last Name", "Phone", "Email", "Tags", "Contact Type"],
     ...workings.map((w) => {
       const { first, last } = splitName(w.first);
-      return [first, last, w.phone, w.email, w.tags, "Lead"];
+      const contactType = w.tags.includes("NLOA4") ? "Customer" : "Lead";
+      return [first, last, w.phone, w.email, w.tags, contactType];
     }),
   ];
   const ghlSheet = XLSX.utils.aoa_to_sheet(ghlData);
